@@ -1,7 +1,7 @@
 /*
  * libmoneyformat.so
  * Hook CFont::PrintString di libGTASA.so
- * Format "$00022530" → "$22.530" saat render HUD
+ * Format "$00022530" -> "$22.530" saat render HUD
  * Author: brruham | 2026-05-09
  *
  * Pola: __attribute__((constructor)) + Dobby via dlopen
@@ -64,7 +64,7 @@ static PrintStringFn    g_orig    = nullptr;
  * Static buffer — zero heap alloc di hot path render
  * Aman karena CFont::PrintString dipanggil dari main thread (non-concurrent)
  */
-static uint16_t g_out_buf[32];   /* output UCS-2 hasil format          */
+static uint16_t g_out_buf[32];            /* output UCS-2 hasil format */
 static uint8_t  g_dig_buf[MAX_DIGITS + 1]; /* digit asli 0-9 per slot  */
 
 /* ------------------------------------------------------------------ */
@@ -88,7 +88,6 @@ static uintptr_t find_lib_base(const char* name) {
 
     while (fgets(line, sizeof(line), f)) {
         if (strstr(line, name)) {
-            /* Format baris: "aabbccdd-... r-xp ... /path/to/lib.so" */
             result = (uintptr_t)strtoul(line, nullptr, 16);
             break;
         }
@@ -126,8 +125,8 @@ static int read_digits(const uint16_t* ptr, uint8_t* dig, int* neg) {
     int count = 0;
     while (count < MAX_DIGITS) {
         uint16_t c = ptr[i + count];
-        if (c == 0x0000u) break;           /* null terminator */
-        if (c < 0x30u || c > 0x39u) {      /* bukan '0'-'9' */
+        if (c == 0x0000u) break;            /* null terminator */
+        if (c < 0x30u || c > 0x39u) {       /* bukan '0'-'9' */
             return -1;
         }
         dig[count] = (uint8_t)(c - 0x30u);
@@ -160,16 +159,13 @@ static int skip_zeros(const uint8_t* dig, int count) {
 
 /*
  * Bangun string UCS-2 hasil format ke out[].
- * Format: "$22.530" atau "$-22.530"
+ * Format: "$22.653.075" atau "$-22.653.075"
  *
- * Params:
- *   out    = buffer tujuan (uint16_t[])
- *   dig    = array digit 0-9
- *   count  = total digit (termasuk leading zero)
- *   dstart = index digit signifikan pertama
- *   neg    = 1 jika negatif
- *
- * Return: panjang string (tidak termasuk null terminator)
+ * Dot insertion: setiap 3 digit dari kanan, kecuali di awal string.
+ * Contoh 8 digit "22653075":
+ *   idx: 0  1     2  3  4     5  6  7
+ *        2  2  .  6  5  3  .  0  7  5
+ * -> "$22.653.075"
  */
 static int build_outbuf(uint16_t* out, const uint8_t* dig,
                          int count, int dstart, int neg) {
@@ -181,26 +177,13 @@ static int build_outbuf(uint16_t* out, const uint8_t* dig,
         out[p++] = 0x2Du; /* '-' */
     }
 
-    /*
-     * Hitung jumlah digit yang akan ditulis
-     * (count - dstart)
-     * Sisipkan '.' (0x2E) setiap 3 digit dari kanan.
-     *
-     * Contoh: 5 digit signifikan "22530"
-     *   pos dari kanan: 4,3,2,1,0
-     *   sisipkan titik sebelum pos 2 (dari kanan) → "22.530"
-     */
     int ndig = count - dstart;
 
     for (int idx = 0; idx < ndig; idx++) {
-        /* Jarak ke ujung kanan */
-        int from_right = ndig - 1 - idx;
-
-        /* Sisipkan titik sebelum kelompok ribuan (kecuali di posisi 0) */
-        if (from_right > 0 && from_right % 3 == 0) {
+        /* Sisipkan titik setiap 3 digit dari kanan, kecuali di awal */
+        if (idx > 0 && (ndig - idx) % 3 == 0) {
             out[p++] = 0x2Eu; /* '.' */
         }
-
         out[p++] = (uint16_t)(0x30u + dig[dstart + idx]);
     }
 
@@ -213,10 +196,10 @@ static int build_outbuf(uint16_t* out, const uint8_t* dig,
 /* ------------------------------------------------------------------ */
 
 static void hook_PrintString(float x, float y, uint16_t* text) {
-    /* Guard: g_orig belum terset (seharusnya tidak terjadi) */
+    /* Guard: g_orig belum terset */
     if (!g_orig) return;
 
-    /* Guard: bukan string uang → langsung ke original */
+    /* Guard: bukan string uang -> langsung ke original */
     if (!text || text[0] != 0x24u) {
         g_orig(x, y, text);
         return;
@@ -225,7 +208,7 @@ static void hook_PrintString(float x, float y, uint16_t* text) {
     int neg   = 0;
     int count = read_digits(text, g_dig_buf, &neg);
 
-    /* Guard: bukan format digit murni → original */
+    /* Guard: bukan format digit murni -> original */
     if (count < 0) {
         g_orig(x, y, text);
         return;
@@ -238,7 +221,7 @@ static void hook_PrintString(float x, float y, uint16_t* text) {
 }
 
 /* ------------------------------------------------------------------ */
-/* AML EXPORTS (opsional tapi baik untuk identifikasi)                */
+/* AML EXPORT                                                          */
 /* ------------------------------------------------------------------ */
 
 #define EXPORT __attribute__((visibility("default")))
@@ -246,7 +229,7 @@ static void hook_PrintString(float x, float y, uint16_t* text) {
 extern "C" {
 
 EXPORT const char* __GetModInfo() {
-    return "moneyformat|1.0|HUD money formatter|brruham";
+    return "moneyformat|1.1|HUD money formatter|brruham";
 }
 
 } /* extern "C" */
@@ -257,20 +240,16 @@ EXPORT const char* __GetModInfo() {
 
 /*
  * Dipanggil otomatis saat AML dlopen() .so ini.
- * libGTASA.so sudah di-load sebelumnya → timing aman.
+ * libGTASA.so sudah di-load sebelumnya -> timing aman.
  */
 __attribute__((constructor))
 static void mod_init() {
-    /* Bersihkan log lama */
     remove(LOGFILE);
-    logf_impl("[MF] libmoneyformat v1.0 init");
+    logf_impl("[MF] libmoneyformat v1.1 init");
 
     /* --- 1. Cari base libGTASA.so --- */
     uintptr_t base = find_lib_base("libGTASA.so");
-    if (!base) {
-        /* Coba tanpa .so */
-        base = find_lib_base("libGTASA");
-    }
+    if (!base) base = find_lib_base("libGTASA");
     if (!base) {
         logf_impl("[MF] ERROR: libGTASA base tidak ditemukan");
         return;
@@ -278,14 +257,10 @@ static void mod_init() {
     logff("[MF] libGTASA base = 0x%08lx", (unsigned long)base);
 
     /* --- 2. Hitung address CFont::PrintString --- */
-    /*
-     * PRINTSTRING_OFFSET sudah ganjil (Thumb bit set).
-     * Dobby mendeteksi Thumb otomatis dari bit0.
-     */
     void* target = (void*)(base + PRINTSTRING_OFFSET);
     logff("[MF] CFont::PrintString target = %p", target);
 
-    /* --- 3. Load Dobby via dlopen (runtime, tidak butuh link) --- */
+    /* --- 3. Load Dobby --- */
     void* hDobby = dlopen("libdobby.so", RTLD_NOW | RTLD_GLOBAL);
     if (!hDobby) {
         logf_impl("[MF] ERROR: dlopen libdobby.so gagal");
